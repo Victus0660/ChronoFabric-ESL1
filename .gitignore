@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.o
+*.out
+.DS_Store
+Thumbs.db
+cpp_arm_footprint_out.txt

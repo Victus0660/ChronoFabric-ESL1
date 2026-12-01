@@ -1,0 +1,205 @@
+/*
+ * ============================================================================
+ * Matter Multi-Admin & ICD Lifecycle — Baseline Stateful Model (Loop-Free)
+ * Tool: Tamarin Prover 1.10.0 (https://tamarin-prover.com/)
+ *
+ * Models Vanilla Matter Multi-Admin behaviors across two Fabrics:
+ *   - Honest Primary Fabric F1 (Controller C1)
+ *   - Compromised Co-Admin Fabric F2 (Controller C2, key skC2 leaked)
+ *   - Device D with mutable state facts (acyclic lifecycle per session to ensure
+ *     fast, complete Tamarin backward-search termination):
+ *       * Global unscoped Fail-Safe & shared spare slot
+ *       * Non-monotonic CAT/ACL upgrade
+ *       * ICD sleep/wake without Bounded Drift Lease
+ *       * Epoch-unaware CASE Resumption ticket cache
+ *
+ * Expected Tamarin Outcomes:
+ *   - sanity_honest_execution: VERIFIED (exists-trace)
+ *   - L1..L6: ALL FALSIFIED (automated counterexample traces found!)
+ * ============================================================================
+ */
+
+theory Matter_MultiAdmin_Baseline
+begin
+
+builtins: hashing, signing, symmetric-encryption
+
+restriction Equality:
+    "All x y #i. Eq(x, y) @ i ==> x = y"
+
+restriction Inequality:
+    "All x #i. Neq(x, x) @ i ==> F"
+
+restriction OnlyOnce:
+    "All tag #i #j. Once(tag) @ i & Once(tag) @ j ==> #i = #j"
+
+// 1. Setup Device D on Honest Primary F1 and Compromised Co-Admin F2
+rule Setup_Device_And_Fabrics:
+    [ Fr(~skC1)
+    , Fr(~skC2)
+    , Fr(~fid1)
+    , Fr(~fid2)
+    , Fr(~peer1)
+    , Fr(~resID1)
+    , Fr(~sec1)
+    ]
+  --[ Once(<'setup', $D>)
+    , HonestFabric($D, ~fid1)
+    , CompromisedFabric($D, ~fid2)
+    ]->
+    [ !CtrlKey($C1, ~fid1, ~skC1)
+    , !CtrlPk($C1, ~fid1, pk(~skC1))
+    , !CtrlKey($C2, ~fid2, ~skC2)
+    , !CtrlPk($C2, ~fid2, pk(~skC2))
+    // Leak compromised co-admin key skC2 and public Fabric IDs to Dolev-Yao adversary
+    , Out(<~skC2, ~fid1, ~fid2>)
+    // Shared global Fail-Safe & spare slot (unscoped!)
+    , GlobalFailSafeIdle($D)
+    , SharedSpareSlotFree($D)
+    // Initial ACL on F1 (user privilege, cat_v1)
+    , DeviceACL_V1($D, ~fid1, ~peer1)
+    // Cached CASE Resumption credential (no epoch binding)
+    , !DeviceResumptionCache($D, ~fid1, ~peer1, ~resID1, ~sec1)
+    , !PeerTicket(~peer1, $D, ~fid1, ~resID1, ~sec1)
+    , CtrlPeerActive($C1, $D, ~fid1, ~peer1)
+    , DeviceAwake($D)
+    ]
+
+// 2. Unscoped Global Fail-Safe & Shared Quota Lockout (F1, F2, F6)
+rule CoAdmin_Arm_Global_FailSafe:
+    [ !CtrlPk($C2, ~fid2, pkC2)
+    , In(<'ARM_FAILSAFE', $D, ~fid2, sig>)
+    , GlobalFailSafeIdle($D)
+    , SharedSpareSlotFree($D)
+    ]
+  --[ Eq(verify(sig, <'ARM_FAILSAFE', $D, ~fid2>, pkC2), true)
+    , FailSafeArmed($D, ~fid2)
+    ]->
+    [ !GlobalFailSafeArmed($D, ~fid2)
+    , GlobalFailSafeArmedLin($D, ~fid2)
+    ]
+
+rule Primary_Blocked_By_Global_Lock:
+    [ !CtrlKey($C1, ~fid1, ~skC1)
+    , !GlobalFailSafeArmed($D, ~fid2)
+    ]
+  --[ Neq(~fid1, ~fid2)
+    , HonestBlocked($D, ~fid1, ~fid2)
+    ]->
+    [ ]
+
+rule Baseline_CrossFabric_FailSafe_Reset:
+    [ !CtrlPk($C2, ~fid2, pkC2)
+    , In(<'COMMIT_OR_RESET', $D, ~fid2, targetFid, sig>)
+    , GlobalFailSafeArmedLin($D, ~fid2)
+    , DeviceACL_V1($D, targetFid, peer)
+    ]
+  --[ Eq(verify(sig, <'COMMIT_OR_RESET', $D, ~fid2, targetFid>, pkC2), true)
+    , CrossFabricModified($D, ~fid2, targetFid)
+    , FailSafeDirtyRollback($D, targetFid)
+    ]->
+    [ DeviceACL_Corrupted($D, targetFid, peer) ]
+
+// 3. Permissive CAT Upgrade without Monotonic Floor (F3)
+rule Baseline_CAT_Update_Permissive:
+    [ !CtrlKey($C1, ~fid1, ~skC1)
+    , DeviceACL_V1($D, ~fid1, peer)
+    ]
+  --[ CATUpdated($D, ~fid1, peer) ]->
+    [ DeviceACL_V2_Admin($D, ~fid1, peer)
+    , LegacyCATToken($D, ~fid1, peer)
+    ]
+
+rule Baseline_Legacy_CAT_Escalation:
+    [ LegacyCATToken($D, ~fid1, peer)
+    , DeviceACL_V2_Admin($D, ~fid1, peer)
+    ]
+  --[ EscalatedPrivilege($D, ~fid1, peer) ]->
+    [ ]
+
+// 4. ICD Sleep & Stale CASE Resumption Zombie Access (F4)
+rule Device_Enter_ICD_Sleep:
+    [ DeviceAwake($D) ]
+  --[ DeviceSlept($D) ]->
+    [ DeviceSleeping($D) ]
+
+rule Controller_Revoke_Peer:
+    let
+      revMsg = <'REVOKE', $D, ~fid1, ~peer1>
+      sig    = sign(revMsg, ~skC1)
+    in
+    [ !CtrlKey($C1, ~fid1, ~skC1)
+    , CtrlPeerActive($C1, $D, ~fid1, ~peer1)
+    ]
+  --[ Revoked($C1, $D, ~fid1, ~peer1) ]->
+    [ Out(<revMsg, sig>) ]
+
+rule Peer_Send_Resumed_Command:
+    let
+      kSess  = h(<~sec1, ~nonce>)
+      encCmd = senc(<'UNLOCK_DOOR', ~nonce>, kSess)
+    in
+    [ !PeerTicket(~peer1, $D, ~fid1, ~resID1, ~sec1)
+    , Fr(~nonce)
+    ]
+  --[ SentResumedCmd(~peer1, $D, ~fid1, ~nonce) ]->
+    [ Out(<'CASE_RESUME', ~resID1, ~nonce, encCmd>) ]
+
+// Device accepts cached CASE Resumption even while sleeping/after controller revocation
+rule Device_Accept_Resumed_Command_Baseline:
+    let
+      kSess = h(<~sec1, nonce>)
+    in
+    [ !DeviceResumptionCache($D, ~fid1, ~peer1, ~resID1, ~sec1)
+    , In(<'CASE_RESUME', ~resID1, nonce, senc(<'UNLOCK_DOOR', nonce>, kSess)>)
+    ]
+  --[ ExecutedPrivilegedCmd($D, ~fid1, ~peer1, nonce)
+    , UnboundedICDExecution($D, ~fid1, ~peer1, nonce)
+    ]->
+    [ ]
+
+// ----------------------------------------------------------------------------
+// Sanity & 6 Core Lemmas
+// ----------------------------------------------------------------------------
+
+lemma sanity_honest_execution:
+    exists-trace
+    "Ex D fid peer n #i. ExecutedPrivilegedCmd(D, fid, peer, n) @ i"
+
+// L1: Compromised F2 must never modify honest F1 state
+lemma L1_CrossFabricIsolation:
+    "All D fid2 targetFid #i #j.
+        CrossFabricModified(D, fid2, targetFid) @ i &
+        HonestFabric(D, targetFid) @ j
+        ==> F"
+
+// L2: Fail-Safe abort/reset must never cause dirty rollback
+lemma L2_FailSafeAtomicity:
+    "All D fid #i.
+        FailSafeDirtyRollback(D, fid) @ i ==> F"
+
+// L3: No privileged command executes AFTER controller revocation
+lemma L3_RevocationCompleteness:
+    "All C D fid peer n #tRev #tExec.
+        Revoked(C, D, fid, peer) @ tRev &
+        ExecutedPrivilegedCmd(D, fid, peer, n) @ tExec
+        ==> #tExec < #tRev"
+
+// L4: No unbounded ICD execution after revocation
+lemma L4_BoundedICDExposure:
+    "All C D fid peer n #tRev #tExec.
+        Revoked(C, D, fid, peer) @ tRev &
+        UnboundedICDExecution(D, fid, peer, n) @ tExec
+        ==> #tExec < #tRev"
+
+// L5: No silent privilege escalation via legacy CAT credentials
+lemma L5_NoSilentPrivilegeEscalation:
+    "All D fid peer #i.
+        EscalatedPrivilege(D, fid, peer) @ i ==> F"
+
+// L6: Compromised co-admin must not block honest primary fabric
+lemma L6_QuotaAvailability:
+    "All D fid1 fid2 #i.
+        HonestBlocked(D, fid1, fid2) @ i ==> F"
+
+end

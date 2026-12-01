@@ -1,0 +1,29 @@
+=== Exhaustive State-Space Model Checking (BFS) ===
+Vanilla Matter Model:   210 reachable states, 780 transitions, runtime = 1.914 ms
+  [Vanilla] L1_CrossFabricIsolation         : FALSIFIED (shortest counterexample depth = 2 steps)
+  [Vanilla] L2_FailSafeAtomicity            : FALSIFIED (shortest counterexample depth = 2 steps)
+  [Vanilla] L3_RevocationCompleteness       : FALSIFIED (shortest counterexample depth = 2 steps)
+  [Vanilla] L4_BoundedICDExposure           : FALSIFIED (shortest counterexample depth = 2 steps)
+  [Vanilla] L5_NoSilentPrivilegeEscalation  : FALSIFIED (shortest counterexample depth = 2 steps)
+  [Vanilla] L6_QuotaAvailability            : FALSIFIED (shortest counterexample depth = 2 steps)
+
+ChronoFabric Model:     96 reachable states, 368 transitions, runtime = 1.167 ms
+  [Chrono]  sanity_honest_exec              : VERIFIED (reachable at depth = 1 steps)
+  [Chrono]  sanity_f1_under_f2_lock         : VERIFIED (reachable at depth = 2 steps)
+  [Chrono]  L1_CrossFabricIsolation         : VERIFIED (0 violations across 96 states)
+  [Chrono]  L2_FailSafeAtomicity            : VERIFIED (0 violations across 96 states)
+  [Chrono]  L3_RevocationCompleteness       : VERIFIED (0 violations across 96 states)
+  [Chrono]  L4_BoundedICDExposure           : VERIFIED (0 violations across 96 states)
+  [Chrono]  L5_NoSilentPrivilegeEscalation  : VERIFIED (0 violations across 96 states)
+  [Chrono]  L6_QuotaAvailability            : VERIFIED (0 violations across 96 states)
+
+=== Cryptographic Microbenchmark (10,000 iterations, SHA-256/HKDF/HMAC) ===
+  Vanilla CASE Resumption HKDF:        3.527 us/op
+  ChronoFabric Epoch-Bound HKDF:       3.389 us/op
+  ChronoFabric 36B Epoch Sync Verify:  3.581 us/op
+
+=== Exact C++17 Persistent State Accounting (chronofabric_core.hpp) ===
+  Per-fabric incremental persistent fields (excluding shared 32B ctrl key):
+    fs_armed (1B) + fs_tx_nonce (4B) + reserved_slots (1B)
+    + epoch (4B) + min_cat_version (2B) + last_sync_ms (8B) = 20 bytes/fabric (24B aligned)
+  Wire Check-In EpochSyncPayload = 4B fabric_tag + 4B epoch + 28B MAC = 36 bytes

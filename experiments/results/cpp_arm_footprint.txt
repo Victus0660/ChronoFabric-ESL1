@@ -1,0 +1,16 @@
+=== ARM Cortex-M33 (-mcpu=cortex-m33 -mthumb -Os) Object Footprint ===
+   text	   data	    bss	    dec	    hex	filename
+   1320	    380	      0	   1700	    6a4	/tmp/vanilla_arm.o
+   1758	    680	      0	   2438	    986	/tmp/chrono_arm.o
+
+=== x86_64 C++17 Differential Attack Replay & Microbenchmark ===
+=== Differential Attack Replay Results (4/4 Classes) ===
+F1 Cross-Fabric Fail-Safe: Vanilla=VULNERABLE | ChronoFabric=BLOCKED
+F2 Quota Starvation:       Vanilla=VULNERABLE | ChronoFabric=BLOCKED
+F3 Legacy CAT Escalation:  Vanilla=VULNERABLE | ChronoFabric=BLOCKED
+F4 ICD Zombie Resumption:  Vanilla=VULNERABLE | ChronoFabric=BLOCKED
+
+=== C++17 Microbenchmark (10000 iterations, sink=112) ===
+Vanilla CASE Resumption HKDF:      1.321 us/op
+ChronoFabric Epoch-Bound HKDF:     1.244 us/op
+ChronoFabric 36B Epoch Sync Verify: 1.204 us/op
